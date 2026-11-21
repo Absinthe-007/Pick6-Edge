@@ -321,7 +321,7 @@ function init(){
   const sp=['NFL','NBA','CFB'];
   if(!SPORT)SPORT=sp.find(s=>D.props.some(p=>p.sport===s&&p.pick))||'NFL';
   $('sports').innerHTML=sp.map(s=>`<button class="pill ${s===SPORT?'on':''}" data-s="${s}">${ICON[s]||''} ${lab(s)} <span class="n">${D.props.filter(p=>p.sport===s&&p.pick).length}</span></button>`).join('');
-  $('sports').onclick=e=>{const b=e.target.closest('.pill');if(!b)return;SPORT=b.dataset.s;CAT='Top Edges';GAME='';LIMIT=120;init()};
+  $('sports').onclick=e=>{const b=e.target.closest('.pill');if(!b)return;SPORT=b.dataset.s;CAT='Top Edges';GAME='';LIMIT=120;COMBO=[];KPEND=null;$('comboOut').innerHTML='';init()};
   renderTrack();renderCats();renderGames();
   ['q','sort','pos','std','mkt'].forEach(id=>$(id).oninput=()=>{LIMIT=120;render()});
   $('moreBtn').onclick=()=>{LIMIT+=120;render()};
@@ -412,7 +412,7 @@ function renderSlip(){
 let COMBO=[];
 function buildCombo(){
   const min=+$('cMin').value,N=+$('cN').value,best=new Map();
-  D.props.filter(p=>p.safe&&p.safe.length&&p.books.length>=3&&!(p.ctx&&p.ctx.out)).forEach(p=>{
+  D.props.filter(p=>p.sport===SPORT&&p.safe&&p.safe.length&&p.books.length>=3&&!(p.ctx&&p.ctx.out)).forEach(p=>{  // only the sport tab you are on
     const tk=new Map(p.kt||[]);                                   // threshold -> Kalshi market ticker
     let ok=p.safe.filter(x=>x[1]>=min&&x[0]>=1);
     const onK=ok.filter(x=>tk.has(x[0]));

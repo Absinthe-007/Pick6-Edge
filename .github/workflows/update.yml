@@ -34,7 +34,7 @@ jobs:
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           PICK6_ENABLED: "0"        # set to "1" when you're back in Texas to use Pick6 lines again
-          ODDS_API_MAX_EVENTS: "5"   # games per sport per run (Odds API credits)
+          ODDS_API_MAX_EVENTS: ${{ github.event_name == 'push' && '0' || '5' }}   # games per sport per run (Odds API credits); 0 on code pushes so a deploy does not spend credits
         run: python scraper.py
       - name: Build site
         run: |
