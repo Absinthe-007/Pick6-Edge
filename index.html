@@ -211,6 +211,21 @@ header{background:linear-gradient(180deg,rgba(2,10,20,.96),rgba(2,10,20,.82));ba
 .wxn{display:block;font-size:11px;color:var(--gold);margin-top:4px}
 .wxrow{margin-top:2px}
 @media(prefers-reduced-motion:reduce){.logo .crown{animation:none}}
+
+/* matchup grade chip + Kalshi checkboxes (additive; layout unchanged) */
+.mg{position:absolute;top:10px;left:10px;min-width:22px;text-align:center;font-family:Orbitron;font-size:12px;font-weight:900;padding:2px 6px;border-radius:2px;color:#000;letter-spacing:.04em}
+.card .mult~.mg{top:34px}
+.gA{background:#35ffa8}.gB{background:#9cf23b}.gC{background:#ffd23f}.gD{background:#ff9a3c}.gF{background:#ff4d5e;color:#fff}
+.mg.big{position:static;font-size:30px;padding:8px 16px;border-radius:4px;flex:none}
+.mgrow{display:flex;gap:14px;align-items:center}
+.mgn{font-size:12.5px;line-height:1.55;margin:8px 0 0;padding-left:16px}
+.mgf{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px;margin-top:10px;font-size:12px}
+.mgf div{border:1px solid var(--line);padding:5px 8px;border-radius:3px;color:var(--mute)}
+.mgf b{display:block;font-size:13px}.mgf .up2{color:var(--good)}.mgf .dn2{color:var(--bad)}
+.cleg .ck{width:20px;height:20px;accent-color:#35ffa8;flex:none;cursor:pointer}
+.cleg .ck:disabled{opacity:.3;cursor:not-allowed}
+.kbox{border:1px solid var(--gold);border-radius:3px;background:rgba(40,30,4,.55);padding:10px;margin:10px 0;font-size:13px}
+.kbox b.pos{color:var(--good)}.kbox .row{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
 </style>
 </head>
 <body>
@@ -286,6 +301,14 @@ function formBox(p){const pl=D.players[p.pk]||{},f=pl.form;if(!f&&!p.wx)return''
    `<div><small>Last 14 days</small><b>${f.last14} game${f.last14===1?'':'s'}</b></div>`,
    `<div><small>Road trip</small><b>${f.roadStreak?f.roadStreak+' away in a row':'Home last game'}</b></div>`)}
   return `<h3>Schedule, travel &amp; conditions</h3><div class="box"><div class="bio" style="grid-template-columns:repeat(4,1fr)">${rows.join('')}</div>${p.wx?`<div style="margin-top:8px">${wxLine(p)}</div>`:''}</div>`}
+const FLAB={homeRoad:'Home / road split',vsOpp:'History vs opponent',defense:'Opponent defense',rest:'Rest',travel:'Travel',returning:'Back from a layoff',injury:'Injury report',teammatesOut:'Teammates out',weather:'Weather'};
+const GTXT={A:'Great spot for this pick',B:'Good spot',C:'Neutral',D:'Below average',F:'Bad spot - the context works against this pick'};
+function matchupBox(p){const c=p.ctx;if(!c||!p.mg)return'';
+  const fs=Object.entries(c.f||{}).filter(([k])=>!k.startsWith('_')&&FLAB[k]).map(([k,v])=>{const d=(v-1)*100,good=(p.pick==='MORE')===(v>1);return `<div><small>${FLAB[k]}</small><b class="${Math.abs(d)<0.5?'':good?'up2':'dn2'}">${v>1?'+':''}${d.toFixed(1)}% on his projection</b></div>`}).join('');
+  return `<h3>Matchup grade vs this defense</h3><div class="box"><div class="mgrow"><div class="mg big g${p.mg}">${p.mg}</div><div><b>${GTXT[p.mg]}</b> for the ${p.pick==='MORE'?'↑ More':'↓ Less'} pick<div class="mute" style="font-size:12px">Defense alone: <b>${p.dg}</b> · expected ${esc(p.stat)} <b>${c.mu}</b> (form ${c.base}) vs line ${p.line} · context model says ${pct(p.pick==='MORE'?p.pCtx:1-p.pCtx)} for this side</div></div></div>
+  ${c.notes&&c.notes.length?`<ul class="mgn">${c.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''}
+  ${fs?`<div class="mgf">${fs}</div>`:''}
+  <div class="mute" style="font-size:11px;margin-top:8px">Built from ESPN game logs, standings (points allowed), the injury report and the schedule. The market stays the anchor (65%); this context carries 35%. Adjustment sizes are conservative defaults - the record by grade at the top shows whether they are earning their keep.</div></div>`}
 const imgOf=p=>{const pl=D.players[p.pk]||{};return (pl.bio||{}).img||pl.img||''};
 const img2=p=>{const pl=D.players[p.pk]||{};return pl.img&&(pl.bio||{}).img?pl.img:''};
 const fallbackImg=e=>{const f=e.dataset.f;if(f&&e.src!==f){e.src=f;e.dataset.f='';return}e.onerror=null;e.style.visibility='hidden'};
@@ -339,6 +362,8 @@ function filtered(){
 function render(){
   if(!D)return;const a=filtered();
   $('sum').innerHTML=`<b>${a.length}</b> props · <b class="pos">${a.filter(p=>p.play).length}</b> ${a.some(p=>p.sb)?'plays pass the accuracy filter (&ge;55% hit, &ge;3 books agree)':'book-backed plays beat the '+(D.bestBreakeven*100).toFixed(1)+'% break-even'} · <b>${a.filter(p=>p.books.length).length}</b> backed by sportsbook odds`;
+  const bg=(D.track||{}).byGrade||{},gl=['A','B','C','D','F'].filter(g=>bg[g]&&bg[g][1]).map(g=>`<span class="mg g${g}" style="position:static;display:inline-block;padding:0 5px;font-size:10px">${g}</span> ${(bg[g][0]/bg[g][1]*100).toFixed(0)}% (${bg[g][1]})`).join(' &nbsp; ');
+  if(gl)$('sum').innerHTML+=`<div class="mute" style="font-size:12px;margin-top:4px">Graded plays by matchup grade: ${gl}</div>`;
   const nx=((D.nextStart||{})[SPORT]||[])[0];
   $('grid').innerHTML=a.slice(0,LIMIT).map(card).join('')||(sportProps().length?'<div class="empty">No props match.</div>':`<div class="empty">${ICON[SPORT]||''} No ${lab(SPORT)} lines on Pick6 right now${nx?' — next games '+fmtT(nx):''}. The board refreshes every 2 hours; new ${lab(SPORT)} lines show up here as soon as Pick6 posts them.</div>`);
   $('moreBtn').style.display=a.length>LIMIT?'block':'none';
@@ -349,7 +374,7 @@ function card(p){
   const multTag=p.promo?`<div class="mult">${esc(p.promo)}</div>`:p.boosted?`<div class="mult">${rec==='MORE'?'More':'Less'} ${mult}x</div>`:'';
   const hits=[p.hitL5?`L5 <b>${p.hitL5[0]}/${p.hitL5[1]}</b>`:'',p.l10?`L10 <b>${p.l10[0]}/${p.l10[1]}</b>`:'',p.vs?`vs ${esc(p.opp)} <b>${p.vs[0]}/${p.vs[1]}</b>`:''].filter(Boolean).join(' · ');
   return `<div class="card ${s?'sel':''}" onclick="openP('${p._k}',event)">
-    ${multTag}<div class="edge ${p.value>0?'pos':'neg'}">${sgn(p.value)}</div>
+    ${multTag}${p.mg?`<div class="mg g${p.mg}" title="Matchup grade for the ${rec} pick: how the defense, home/road, rest, travel and injuries line up (defense alone: ${p.dg}). A = great, F = bad. Tap the player for the breakdown.">${p.mg}</div>`:''}<div class="edge ${p.value>0?'pos':'neg'}">${sgn(p.value)}</div>
     <div class="hs"><img loading="lazy" src="${esc(imgOf(p))}" data-f="${esc(img2(p))}" onerror="fallbackImg(this)" alt=""></div>
     <div class="meta">${esc(p.team)} - ${esc(p.pos)}</div>
     <div class="nm">${esc(p.player)}</div>
@@ -387,27 +412,82 @@ function renderSlip(){
 let COMBO=[];
 function buildCombo(){
   const min=+$('cMin').value,N=+$('cN').value,best=new Map();
-  D.props.filter(p=>p.safe&&p.safe.length&&p.books.length>=3).forEach(p=>{
-    const ok=p.safe.filter(x=>x[1]>=min&&x[0]>=1);if(!ok.length)return;
-    const t=ok.reduce((a,b)=>b[0]>a[0]?b:a);           // highest threshold that still clears the minimum
-    const c={p,t:t[0],pr:t[1]},o=best.get(p.pk+'|'+p.sport);
+  D.props.filter(p=>p.safe&&p.safe.length&&p.books.length>=3&&!(p.ctx&&p.ctx.out)).forEach(p=>{
+    const tk=new Map(p.kt||[]);                                   // threshold -> Kalshi market ticker
+    let ok=p.safe.filter(x=>x[1]>=min&&x[0]>=1);
+    const onK=ok.filter(x=>tk.has(x[0]));
+    if(onK.length)ok=onK;                                         // prefer thresholds Kalshi actually lists
+    if(!ok.length)return;
+    const t=ok.reduce((a,b)=>b[0]>a[0]?b:a);                      // highest threshold that still clears the minimum
+    const c={p,t:t[0],pr:t[1],tk:tk.get(t[0])||null,ck:true},o=best.get(p.pk+'|'+p.sport);
     if(!o||c.pr>o.pr)best.set(p.pk+'|'+p.sport,c)});
   const all=[...best.values()].sort((a,b)=>b.pr-a.pr);
   // at most one leg per player AND per stat-type per game, so legs are less likely to be the same bet twice
   const used=new Set();COMBO=[];
   for(const c of all){const k=c.p.game+'|'+c.p.statKey+'|'+c.p.pk;if(used.has(k))continue;used.add(k);COMBO.push(c);if(COMBO.length>=N)break}
-  renderCombo(N,min)}
+  KPEND=null;renderCombo(N,min)}
 function legLabel(c){return `${c.p.player} ${c.t}+ ${c.p.stat}`}
 function kalshiLeg(c){return 'https://kalshi.com/markets?search='+encodeURIComponent(c.p.player+' '+c.t+' '+c.p.stat)}
 function renderCombo(N,min){
   const el=$('comboOut');
   if(!COMBO.length){el.innerHTML=`<div class="cout neg">No legs reach ${Math.round(min*100)}% right now. Try a lower minimum or wait for more games to post lines.</div>`;return}
-  const all=COMBO.reduce((a,c)=>a*c.pr,1),short=COMBO.length<N;
+  const all=COMBO.reduce((a,c)=>a*c.pr,1),short=COMBO.length<N,nk=COMBO.filter(c=>c.tk).length;
   el.innerHTML=`<div class="cout"><div class="chead"><b class="cond">${COMBO.length}-LEG COMBO</b><span>all legs hit: <b class="${all>=.3?'pos':'neg'}">${(all*100).toFixed(1)}%</b></span></div>
   ${short?`<div class="neg" style="font-size:12px;margin-bottom:6px">Only ${COMBO.length} legs clear ${Math.round(min*100)}% right now (you asked for ${N}).</div>`:''}
-  ${COMBO.map((c,i)=>`<div class="cleg"><img src="${esc(imgOf(c.p))}" onerror="fallbackImg(this)"><div><b>${esc(c.p.player)}</b> <span class="sideTag MORE">${c.t}+ ${esc(c.p.stat)}</span><div class="mute" style="font-size:12px">${esc(c.p.game)} · ${fmtT(c.p.start)}</div></div><div class="cpr">${(c.pr*100).toFixed(0)}%</div><a class="kalshi sm" href="${kalshiLeg(c)}" target="_blank" rel="noopener">Kalshi ↗</a><button class="x" onclick="COMBO.splice(${i},1);renderCombo(${N},${min})">×</button></div>`).join('')}
+  ${COMBO.map((c,i)=>`<div class="cleg"><input type="checkbox" class="ck" ${c.ck?'checked':''} title="${c.tk?'Tick to include this leg when you send to Kalshi / Pick6':'No Kalshi market found for this exact leg - it can still go to your Pick6 picks'}" onchange="COMBO[${i}].ck=this.checked;KPEND=null;$('kbox').innerHTML=''"><img src="${esc(imgOf(c.p))}" onerror="fallbackImg(this)"><div><b>${esc(c.p.player)}</b> <span class="sideTag MORE">${c.t}+ ${esc(c.p.stat)}</span>${c.p.mg?` <span class="mg g${c.p.mg}" style="position:static;display:inline-block;padding:0 5px;font-size:10px" title="Matchup grade">${c.p.mg}</span>`:''}<div class="mute" style="font-size:12px">${esc(c.p.game)} · ${fmtT(c.p.start)}${c.tk?'':' · no Kalshi market'}</div></div><div class="cpr">${(c.pr*100).toFixed(0)}%</div><a class="kalshi sm" href="${kalshiLeg(c)}" target="_blank" rel="noopener">Kalshi ↗</a><button class="x" onclick="COMBO.splice(${i},1);KPEND=null;renderCombo(${N},${min})">×</button></div>`).join('')}
   <div class="mute" style="font-size:11px;margin:8px 0">Hit chances are model estimates from the books' consensus line moved to each threshold, minus a 3-point safety haircut. Legs are treated as independent; same-game legs are usually correlated, so the real all-hit chance can differ. Combined odds shrink fast: that is the math of parlays.</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="COMBO.forEach(c=>window.open(kalshiLeg(c),'_blank'))">Open all on Kalshi ↗</button><button class="btn ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText(COMBO.map(legLabel).join('\n'))">Copy legs</button></div></div>`}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label class="mute" style="font-size:12px">Contracts <input id="kCount" type="number" min="1" step="1" value="1" style="width:64px"></label>
+    <button class="btn" onclick="kSend()" ${nk?'':'disabled'}>Send checked to Kalshi</button><button class="btn ghost" onclick="kSend(true)" ${nk?'':'disabled'}>Buy legs separately</button>
+    <button class="btn ghost" onclick="kPicks()">Add checked to Pick6 picks</button><button class="btn ghost" onclick="COMBO.forEach(c=>window.open(kalshiLeg(c),'_blank'))">Open all on Kalshi ↗</button><button class="btn ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText(COMBO.map(legLabel).join('\n'))">Copy legs</button><button class="btn ghost" onclick="kSetup(true)">Kalshi setup</button></div>
+  <div id="kbox"></div></div>`}
+
+/* ---- Kalshi: tick legs, then quote -> confirm -> buy through YOUR private Cloudflare worker (the Kalshi key never touches this site) ---- */
+let KPEND=null;
+const KCFG=()=>{let u='',pw='';try{u=localStorage.getItem('p6_worker')||'';pw=sessionStorage.getItem('p6_pw')||''}catch(e){}return{u,pw}};
+function kSetup(force){
+  const c=KCFG();if(!force&&c.u&&c.pw)return true;
+  const u=prompt('Paste your Kalshi order worker address (https://...workers.dev). It is the same worker as Absinthe Edge - setup steps are in that repo (worker/SETUP.md).',c.u||'');
+  if(u===null)return false;const pw=u.trim()?prompt('Worker password (kept only until you close this tab):',''):null;
+  if(!u.trim()||pw===null||!pw)return false;
+  try{localStorage.setItem('p6_worker',u.trim());sessionStorage.setItem('p6_pw',pw)}catch(e){}return true}
+async function kcall(path,body){
+  const c=KCFG();let r;
+  try{r=await fetch(c.u.replace(/\/+$/,'')+path,{method:body?'POST':'GET',headers:Object.assign({'X-App-Password':c.pw},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined})}catch(e){return{error:'Could not reach the worker. Check its address in Kalshi setup.'}}
+  const j=await r.json().catch(()=>({error:'Unexpected reply from the worker.'}));if(!r.ok&&!j.error)j.error='Worker error '+r.status;return j}
+const kMsg=(t,cls)=>{$('kbox').innerHTML=`<div class="kbox ${cls||''}">${t}</div>`};
+const usd=x=>'$'+Number(x).toFixed(2);
+async function kSend(separate){
+  const legs=COMBO.filter(c=>c.ck&&c.tk);
+  if(!legs.length){kMsg('Tick at least one leg that has a Kalshi market.');return}
+  if(!kSetup()){kMsg('Kalshi is not set up yet, so I opened nothing. Use <b>Kalshi setup</b> to add your worker, or <b>Open all on Kalshi</b> to place the bets by hand.');return}
+  const count=Math.max(1,Math.floor(+$('kCount').value||1));kMsg('Asking Kalshi for a live price…');
+  if(legs.length===1||separate){
+    const qs=[];for(const c of legs){const q=await kcall('/quote',{ticker:c.tk,side:'yes'});if(q.error||q.ask==null){kMsg(`${esc(legLabel(c))}: ${esc(q.error||'nobody is selling right now')}`,'neg');return}qs.push({c,ask:q.ask})}
+    KPEND={mode:'each',legs:qs,count};
+    const tot=qs.reduce((a,x)=>a+x.ask*count,0);
+    $('kbox').innerHTML=`<div class="kbox"><b>Confirm - ${qs.length} separate Kalshi order${qs.length>1?'s':''} (each fills now or cancels)</b>${qs.map(x=>`<div class="row"><span>${esc(legLabel(x.c))}</span><span>${Math.round(x.ask*100)}¢ × ${count}</span></div>`).join('')}<div class="row"><b>Most you can spend</b><b>${usd(tot)}</b></div><div class="row"><span>Model hit chance (each leg)</span><span>${qs.map(x=>(x.c.pr*100).toFixed(0)+'%').join(' · ')}</span></div><div style="margin-top:8px;display:flex;gap:8px"><button class="btn" onclick="kConfirm()">Confirm &amp; buy</button><button class="btn ghost" onclick="kCancel()">Cancel</button></div></div>`;return}
+  const q=await kcall('/combo/quote',{legs:legs.map(c=>({ticker:c.tk,side:'yes'})),count});
+  if(q.error||q.price==null){kMsg(esc(q.error||'No market maker priced that combo right now. Try fewer legs, or buy legs separately.'),'neg');return}
+  KPEND={mode:'combo',legs:legs.map(c=>({c})),count,price:q.price,rfqId:q.rfqId,quoteId:q.quoteId};
+  const hit=legs.reduce((a,c)=>a*c.pr,1);
+  $('kbox').innerHTML=`<div class="kbox"><b>Confirm - one ${legs.length}-leg Kalshi combo</b>${legs.map(c=>`<div class="row"><span>${esc(legLabel(c))}</span><span>${(c.pr*100).toFixed(0)}%</span></div>`).join('')}<div class="row"><span>Price per contract</span><span>${Math.round(q.price*100)}¢ × ${count}</span></div><div class="row"><b>Most you can spend</b><b>${usd(q.price*count)}</b></div><div class="row"><span>Model all-hit chance vs price</span><span>${(hit*100).toFixed(1)}% vs ${(q.price*100).toFixed(0)}¢</span></div><div class="mute" style="font-size:11px;margin-top:4px">The quote is live for a short time; if it expires you will be asked to get a new price.</div><div style="margin-top:8px;display:flex;gap:8px"><button class="btn" onclick="kConfirm()">Confirm &amp; buy</button><button class="btn ghost" onclick="kCancel()">Cancel</button></div></div>`}
+async function kConfirm(){
+  const k=KPEND;if(!k)return;KPEND=null;kMsg('Placing on Kalshi…');
+  if(k.mode==='combo'){
+    const r=await kcall('/combo/accept',{rfqId:k.rfqId,quoteId:k.quoteId,count:k.count,price:k.price});
+    kMsg(r.error?esc(r.error)+' - tap <b>Send checked to Kalshi</b> again for a fresh price.':`✅ Combo placed${r.filled!=null?` · filled ${r.filled} of ${k.count}`:''}${r.paid!=null?` · paid ${usd(r.paid)}`:''}. Check it under your Kalshi positions.`,r.error?'neg':'');return}
+  const out=[];
+  for(const x of k.legs){
+    const id=(self.crypto&&crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9-]/g,'').slice(0,40);
+    const r=await kcall('/order',{ticker:x.c.tk,side:'yes',count:k.count,price:x.ask,clientOrderId:id});
+    out.push(`<div class="row"><span>${esc(legLabel(x.c))}</span><span>${r.error?'❌ '+esc(r.error):`✅ filled ${r.filled}/${r.asked}${r.paid!=null?' · '+usd(r.paid):''}`}</span></div>`)}
+  kMsg('<b>Kalshi results</b>'+out.join(''))}
+async function kCancel(){const k=KPEND;KPEND=null;if(k&&k.mode==='combo')await kcall('/combo/cancel',{rfqId:k.rfqId});$('kbox').innerHTML=''}
+function kPicks(){
+  const legs=COMBO.filter(c=>c.ck);if(!legs.length){kMsg('Tick at least one leg first.');return}
+  legs.forEach(c=>SLIP.set(c.p._k,'MORE'));
+  render();renderSlip();$('slip').classList.add('open');
+  kMsg(`Added ${legs.length} pick${legs.length===1?'':'s'} to My Picks (More on each player's own line, which can differ from the X+ threshold shown here). Pick6 and DraftKings have no ordering feed, so finish there: tap <b>Open DraftKings</b> in My Picks.`)}
 function autoSlip(){const N=6,seen=new Set();SLIP.clear();
   D.props.filter(p=>p.sport===SPORT&&p.play&&p.pick&&p.pPick).sort((x,y)=>y.pPick-x.pPick||y.value-x.value).forEach(p=>{if(SLIP.size>=N||seen.has(p.pk))return;seen.add(p.pk);SLIP.set(p._k,p.pick)});
   if(!SLIP.size)alert('No plays pass the accuracy filter right now.');render();renderSlip()}
@@ -459,6 +539,7 @@ function openP(k,e){
       <div class="big3"><div><small>Projected</small><b class="${p.proj>p.line?'up':'dn'}">${p.proj??'–'}</b></div><div><small>Season avg</small><b>${p.seasonAvg??'–'}</b></div><div><small>Edge</small><b class="${p.value>0?'pos':'neg'}">${sgn(p.value)}</b></div></div>
       <div class="mute" style="font-size:11px;margin-top:8px">Based on ${esc(p.basis)} · market ${pct1(p.pMarket)} · stats ${pct1(p.pStats)}</div>
       <div style="margin-top:10px">${kalshiBtn(p)}<span class="mute" style="font-size:11px;margin-left:8px">searches Kalshi for this player &mdash; check the market matches ${p.line} before betting</span></div></div>
+    ${matchupBox(p)}
     ${formBox(p)}
     <h3>Recent games — ${esc(p.stat)}</h3><div class="box">${chart}</div>
     <h3>History vs ${esc(p.opp)} (last 3 seasons)</h3><div class="box">${vs}</div>

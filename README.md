@@ -39,3 +39,12 @@ python -m http.server   # open http://localhost:8000
 ```
 
 Estimates only — not betting advice. 21+. Problem gambling help: 1-800-GAMBLER.
+
+## Matchup grades, context model and Kalshi checkboxes (V-next)
+
+- **De-vig:** two-way sportsbook prices are now de-vigged with the Shin method (same as DK-Research-Bot) instead of dividing by the sum.
+- **Context model** (`context_model.py`): recency-weighted form plus home/road split, history vs the opponent, opponent defense (points allowed), rest and back-to-backs, miles/time zones travelled and road-trip length, return from a layoff, own injury status, teammates who are out (NBA minutes / NFL target and carry share) and NFL wind/rain/cold. The market stays the anchor (65%); the context carries 35%. All adjustment sizes are conservative, untuned defaults.
+- **A-F matchup grade** on every pick (card chip + "Matchup grade vs this defense" in the player view). Plays now also require the context model to agree with the pick.
+- **Grading:** the record is also kept by matchup grade (`track.byGrade`) and by closing-line movement (`track.clv`), so you can see whether A matchups really hit more.
+- **Combo builder:** each leg has a checkbox. *Send checked to Kalshi* gets a live price through your private Cloudflare order worker (same worker as Absinthe Edge, see that repo's `worker/SETUP.md`), shows the cost, and only buys after you press *Confirm & buy*. *Buy legs separately* places one order per leg. *Add checked to Pick6 picks* loads them into My Picks (Pick6/DraftKings have no ordering feed).
+- Run the tests with `python -m pytest tests`.

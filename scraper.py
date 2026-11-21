@@ -31,6 +31,8 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import context_model as cm
+
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
       "Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9"}
 P6 = "https://pick6.draftkings.com"
@@ -741,11 +743,24 @@ def analyse_sb(p, book_lines):
         others.append({"book": e["book"], "line": e["line"], "over": e["over"], "under": e["under"], "fair": round(fo, 3),
                        "atP6": round(shift_line(key, e["line"], fo, line, sigma), 3)})
     p["books"], p["basis"] = others, "market"
+    cx = p.get("ctx") or {}
+    if cx.get("out"):  # ruled out / doubtful on the injury report: no pick (a prop on a player who sits is void)
+        p["pMore"] = p["pLess"] = p["pick"] = p["value"] = None
+        p["play"], p["status"] = False, cx.get("status")
+        return
     if not dk or not others:
         p["pMore"] = p["pLess"] = p["pick"] = p["value"] = None
         p["play"] = False
         return
-    p_over = min(max(sum(b["atP6"] for b in others) / len(others), 0.005), 0.995)
+    p_mkt = sum(b["atP6"] for b in others) / len(others)
+    p_ctx = ctx_over(p, key, line)
+    p["pMarket"] = round(p_mkt, 3)
+    if p_ctx is not None and cx.get("n", 0) >= 6:
+        w = 0.2 if key in ("anytime_td", "first_td", "td_1h", "td_1q") else 0.35  # market stays the anchor; context moves it
+        p_over, p["basis"] = (1 - w) * p_mkt + w * p_ctx, "market+context"
+    else:
+        p_over, p_ctx = p_mkt, None
+    p_over = min(max(p_over, 0.005), 0.995)
     opts = []
     if dk["over"] is not None:
         opts.append(("MORE", p_over, dk["over"]))
@@ -774,7 +789,8 @@ def analyse_sb(p, book_lines):
             pr = shift_line(key, line, p_over, t - 0.5, sigma) - SB_TAIL_HAIRCUT
             if 0.7 <= pr <= 0.97:
                 p["safe"].append([t, round(pr, 3)])
-    p["play"] = bool(edge >= SB_MIN_EDGE and ps >= SB_MIN_PROB and len(others) >= SB_MIN_OTHER_BOOKS and spread <= SB_MAX_SPREAD)
+    agree = apply_grade(p, side, p_ctx, p_mkt, key in LONGSHOT_KEYS)
+    p["play"] = bool(edge >= SB_MIN_EDGE and ps >= SB_MIN_PROB and len(others) >= SB_MIN_OTHER_BOOKS and spread <= SB_MAX_SPREAD and agree)
     p["where"] = [{"venue": "DraftKings", "line": line, "price": str(price), "p": round(ps, 3), "score": round(edge, 3)}]
     p["bestVenue"] = "DraftKings"
 
@@ -820,8 +836,41 @@ def fair_over(entry):
     po = am_to_prob(entry["over"])
     if entry["under"] is not None:
         pu = am_to_prob(entry["under"])
-        return po / (po + pu)
+        return cm.shin_two_way(po, pu)  # Shin method (same as DK-Research-Bot) instead of dividing by the sum
     return po / 1.07  # one-sided market (e.g. anytime TD): strip ~7% hold
+
+
+LONGSHOT_KEYS = ("anytime_td", "first_td", "td_1h", "td_1q")
+
+
+def ctx_over(p, key, line):
+    """P(over line) from the context-adjusted expected stat (recency + home/road + defense + rest + travel + injuries...)."""
+    c = p.get("ctx")
+    if not c or c.get("mu") is None or line is None:
+        return None
+    mu = c["mu"]
+    base = max(CV.get(key, 0.5) * max(mu, 1), 2.5)
+    sigma = math.sqrt(0.5 * c["sd"] ** 2 + 0.5 * base ** 2) if c.get("sd") else base
+    pc = p_over_from_mu(key, max(mu, 0.05), line, sigma)
+    if key not in LONGSHOT_KEYS:
+        pc = 0.5 + 0.8 * (pc - 0.5)  # small samples: don't let the stats model sound surer than it is
+    return min(max(pc, 0.02), 0.98)
+
+
+def apply_grade(p, side, p_ctx, p_mkt=None, longshot=False):
+    """Attach the A-F matchup grade for the picked side (and the defense-only letter). Returns False if the context disagrees."""
+    c = p.get("ctx") or {}
+    if p_ctx is None:
+        p["mg"] = p["dg"] = None
+        return True
+    mg, dg, sc = cm.grade(side, p_ctx, c.get("f") or {}, p_mkt, longshot)
+    p["pCtx"], p["mg"], p["dg"], p["mscore"], p["ctxProj"] = round(p_ctx, 3), mg, dg, sc, round(c["mu"], 2)
+    pc = p_ctx if side == "MORE" else 1 - p_ctx
+    if longshot and p_mkt is not None:  # a long shot never reaches 50%: agree when the context is not below the market
+        agree = pc >= (p_mkt if side == "MORE" else 1 - p_mkt) - 0.01
+    else:
+        agree = pc >= 0.5
+    return agree and mg != "F"
 
 
 def analyse(p, book_lines, best_be):
@@ -850,6 +899,9 @@ def analyse(p, book_lines, best_be):
         if not longshot:
             p_stats = 0.5 + 0.75 * (p_stats - 0.5)
     stats_only_shrink = 0.8  # extra caution when no sportsbook price backs the number
+    pc_ = ctx_over(p, model_key, line)
+    if pc_ is not None and (p.get("ctx") or {}).get("n", 0) >= 6:
+        p_stats = pc_
 
     # 2) market probability: de-vigged sportsbook price, shifted to the Pick6 line
     books = []
@@ -902,7 +954,7 @@ def analyse(p, book_lines, best_be):
     p["pick"], p["pPick"], p["value"] = side, round(p_side, 3), round(val, 3)
     # "play" = a real recommendation: positive edge AND backed by at least one sportsbook price.
     # Stats-only numbers and forced one-sided picks (e.g. anytime TD has no Less) are shown, never counted as plays.
-    p["play"] = bool(val > 0 and books)
+    p["play"] = bool(val > 0 and books and apply_grade(p, side, ctx_over(p, model_key, line), p_mkt, longshot))
 
     # alt ladder (MORE only on Pick6)
     lad = []
@@ -1047,6 +1099,8 @@ def update_track(track, all_props, now):
     cal = track.get("cal") or {}
     rec = track.get("record") or {}
     recent = track.get("recent") or []
+    byg = track.get("byGrade") or {}
+    clv = track.get("clv") or {"n": 0, "sum": 0.0}
     track.setdefault("since", now.date().isoformat())
 
     # 1) save / refresh every recommendation for games that have not started yet
@@ -1055,11 +1109,15 @@ def update_track(track, all_props, now):
         if not p.get("play") or not t or t <= now or " + " in p.get("player", "") \
                 or p.get("statKey") not in GRADEABLE.get(p["sport"], ()):
             continue
-        pending[f"{p['sport']}|{p['id']}"] = {"s": p["sport"], "pl": p["player"], "st": p.get("stat"), "k": p["statKey"],
-                                              "line": p["line"], "pick": p["pick"], "pp": p.get("pPick"),
-                                              "v": p.get("value"), "t": p["start"][:19],
-                                              "m": (p.get("moreMult") if p["pick"] == "MORE" else p.get("lessMult")) or 1,
-                                              "b": p.get("basis"), "nb": len(p.get("books") or [])}
+        pid_ = f"{p['sport']}|{p['id']}"
+        old_ = pending.get(pid_) or {}
+        pending[pid_] = {"s": p["sport"], "pl": p["player"], "st": p.get("stat"), "k": p["statKey"],
+                         "line": p["line"], "pick": p["pick"], "pp": p.get("pPick"),
+                         "v": p.get("value"), "t": p["start"][:19],
+                         "m": (p.get("moreMult") if p["pick"] == "MORE" else p.get("lessMult")) or 1,
+                         "b": p.get("basis"), "nb": len(p.get("books") or []),
+                         "g": p.get("mg"), "pm": p.get("pMarket"),
+                         "p0": old_.get("p0", p.get("pPick"))}  # first probability we saw: later movement toward our side = closing-line value
 
     # 2) grade finished games
     sb_cache, box_cache, graded = {}, {}, 0
@@ -1093,9 +1151,16 @@ def update_track(track, all_props, now):
             c = cal.setdefault(bk, [0, 0])
             c[1] += 1
             c[0] += res == "w"
+            if e.get("g"):  # record by matchup grade: do A matchups really hit more than C / D ones?
+                bg = byg.setdefault(e["g"], [0, 0])
+                bg[1] += 1
+                bg[0] += res == "w"
+            if e.get("p0") is not None and e.get("pp") is not None:
+                clv["n"] += 1
+                clv["sum"] = round(clv["sum"] + (e["pp"] - e["p0"]), 4)
         graded += 1
-        recent.append([e["s"], e["pl"], e["st"], e["line"], e["pick"], val, res, e["t"][:10]])
-    track.update({"pending": pending, "record": rec, "recent": recent[-300:], "cal": cal})
+        recent.append([e["s"], e["pl"], e["st"], e["line"], e["pick"], val, res, e["t"][:10], e.get("g")])
+    track.update({"pending": pending, "record": rec, "recent": recent[-300:], "cal": cal, "byGrade": byg, "clv": clv})
     log(f"[track] graded {graded}, pending {len(pending)}")
     return track
 
@@ -1255,6 +1320,50 @@ def add_weather(all_props):
         p["wx"] = cache[key]
 
 
+def _vals_mean(xs):
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+VENUES = {**cm.NBA_ARENAS, **{k: (v[0], v[1]) for k, v in NFL_STADIUMS.items()}}
+
+
+KALSHI_MARKETS = "https://api.elections.kalshi.com/trade-api/v2/markets"
+KALSHI_SERIES = {
+    "NBA": {"KXNBAPTS": "points", "KXNBAREB": "rebounds", "KXNBAAST": "assists", "KXNBA3PT": "threes", "KXNBASTL": "steals",
+            "KXNBABLK": "blocks", "KXNBAPRA": "pra"},
+    "NFL": {"KXNFLPASSYDS": "pass_yds", "KXNFLRSHYDS": "rush_yds", "KXNFLRECYDS": "rec_yds", "KXNFLREC": "receptions",
+            "KXNFLPASSTDS": "pass_tds", "KXNFLRRYDS": "rush_rec_yds", "KXNFLPASSCOMP": "pass_cmp", "KXNFLPASSATT": "pass_att"},
+}
+
+
+def kalshi_tickers():
+    """{(player, statKey): {threshold: market ticker}} for open Kalshi 'X+' player markets (public data, no key needed)."""
+    out = {}
+    for sport, series in KALSHI_SERIES.items():
+        for ser, key in series.items():
+            cursor = None
+            for _ in range(6):
+                params = {"series_ticker": ser, "status": "open", "limit": 1000}
+                if cursor:
+                    params["cursor"] = cursor
+                d = get(KALSHI_MARKETS, params=params) or {}
+                for m in d.get("markets", []):
+                    name = (m.get("yes_sub_title") or m.get("title") or "").split(":")[0]
+                    fs = m.get("floor_strike")
+                    if not name or fs is None:
+                        continue
+                    th, cur = int(round(fs + 0.5)), out.setdefault((norm_name(name), key), {})
+                    ct = m.get("close_time") or ""
+                    if th not in cur or ct < cur[th][1]:  # the soonest game if a player has two open
+                        cur[th] = (m["ticker"], ct)
+                cursor = d.get("cursor")
+                time.sleep(0.25)  # be gentle with Kalshi's public API
+                if not cursor:
+                    break
+    log(f"[kalshi] {len(out)} player markets with tickers")
+    return {k: {t: v[0] for t, v in ths.items()} for k, ths in out.items()}
+
+
 def espn_enrich(all_props):
     """Returns {pk: profile} and adds p['vs'] (history vs opponent for that stat) to each prop."""
     now = datetime.now(timezone.utc)
@@ -1269,15 +1378,21 @@ def espn_enrich(all_props):
         p["_oppFull"] = p.get("awayTeam", "") if p.get("team") == home_abbr else p.get("homeTeam", "")
         by_sport.setdefault(p["sport"], {}).setdefault(str(p["dkIds"][0]), p)
 
+    LC, AV, TEAMS = {}, {}, {}
     for sport, players in by_sport.items():
         path = ESPN_PATH[sport]
         tl = get(f"{ESPN}/{path}/teams", params={"limit": 1000}) or {}
         teams = [x["team"] for x in ((tl.get("sports") or [{}])[0].get("leagues") or [{}])[0].get("teams", [])]
         need = {}
+        tname = {t["id"]: t.get("displayName", "") for t in teams}
         for pk, p in players.items():
             t = next((t for t in teams if _team_match(p["_teamFull"], p.get("team", ""), t)), None)
             if t:
                 need.setdefault(t["id"], []).append(pk)
+            if p.get("sb"):  # sportsbook props don't say which team the player is on - look on both rosters
+                t2 = next((t for t in teams if _team_match(p["_oppFull"], "", t)), None)
+                if t2:
+                    need.setdefault(t2["id"], []).append(pk)
 
         def roster(tid):
             r = get(f"{ESPN}/{path}/teams/{tid}/roster") or {}
@@ -1294,8 +1409,16 @@ def espn_enrich(all_props):
         for tid, pks in need.items():
             for pk in pks:
                 a = rosters.get(tid, {}).get(norm_name(players[pk]["player"]))
-                if a:
+                if a and pk not in found:
                     found[pk] = a
+                    p = players[pk]
+                    if p.get("sb"):  # now we know his real team, so tonight's opponent is the other one
+                        mine = tname.get(tid, "")
+                        p["_myTeam"] = mine
+                        p["_myOpp"] = p["_oppFull"] if cm.nick(mine) == cm.nick(p["_teamFull"]) else p["_teamFull"]
+                    else:
+                        p["_myTeam"], p["_myOpp"] = p["_teamFull"], p["_oppFull"]
+                    TEAMS[(sport, pk)] = (p["_myTeam"], p["_myOpp"])
         # fallback: ESPN search by name for players not on a matched roster
         league = {"NFL": "nfl", "CFB": "college-football", "NBA": "nba"}[sport]
         miss = [pk for pk in players if pk not in found][:250]
@@ -1323,6 +1446,19 @@ def espn_enrich(all_props):
 
         with ThreadPoolExecutor(10) as ex:
             gl_all = dict(ex.map(logs, list(found)))
+
+        LC[sport] = cm.league_context(get, ESPN, path, seasons[0], norm_name, log)
+        av_cache = {}
+
+        def avgs_of(aid, _sport=sport, _path=path, _seasons=seasons, _cache=av_cache):
+            """Season per-game averages of a teammate who is out (current season only)."""
+            if aid not in _cache:
+                gj = get(f"{ESPN_WEB}/sports/{_path}/athletes/{aid}/gamelog", params={"season": _seasons[0]})
+                gm = list(gl_parse(_sport, gj).values()) if gj else []
+                keys = set().union(*[g["s"].keys() for g in gm]) if gm else set()
+                _cache[aid] = {k: _vals_mean([g["s"][k] for g in gm if isinstance(g["s"].get(k), (int, float))]) for k in keys}
+            return _cache[aid]
+        AV[sport] = avgs_of
 
         for pk, a in found.items():
             p = players[pk]
@@ -1359,7 +1495,7 @@ def espn_enrich(all_props):
                 vs_ = [g["s"][k] for g in cur if isinstance(g["s"].get(k), (int, float))]
                 if vs_:
                     avg[k] = round(sum(vs_) / len(vs_), 1)
-            opp_full = p["_oppFull"]
+            opp_full = p.get("_myOpp") or p["_oppFull"]
             vs_games = [g for g in games if _team_match(opp_full, p.get("opp", ""), {"displayName": g["oppName"], "abbreviation": g["opp"]})]
             profiles[pk] = {"bio": bio, "cols": [c[1] for c in cols], "keys": ckeys, "season": cur[0]["season"] if cur else "", "gp": len(cur),
                             "avg": [avg.get(k) for k in ckeys], "recent": [row(g) for g in games[:10]],
@@ -1369,13 +1505,32 @@ def espn_enrich(all_props):
         log(f"[espn] {sport}: {len(found)}/{len(players)} players matched, {sum(1 for pk in found if profiles.get(pk, {}).get('vs'))} with games vs opponent")
 
     # per-prop history vs opponent for the prop's own stat
+    ctx_n = 0
     for p in all_props:
         pk = str(p["dkIds"][0]) if p.get("dkIds") else None
         pr = profiles.get(pk)
+        mine, myopp = TEAMS.get((p["sport"], pk), (None, None))
+        p.pop("_myTeam", None)
+        p.pop("_myOpp", None)
         p.pop("_teamFull", None)
         p.pop("_oppFull", None)
+        p.pop("_teamAlt", None)
         if not pr or not p.get("statKey"):
             continue
+        if mine and myopp and p["sport"] in LC:
+            try:
+                tonight = {"team": mine, "opp": myopp, "home": cm.nick(mine) == cm.nick(p.get("homeTeam", "")), "start": parse_t(p["start"]),
+                           "venues": VENUES, "name_key": norm_name(p["player"]), "player": p["player"]}
+                c = cm.adjust(p["sport"], p["statKey"], pr["_games"], tonight, LC[p["sport"]], AV[p["sport"]], pr["_vs"], p.get("wx"))
+                if c:
+                    c["notes"] = c["notes"][:7]
+                    c["mu"], c["base"] = round(c["mu"], 3), round(c["base"], 3)
+                    c["sd"] = round(c["sd"], 3) if c.get("sd") is not None else None
+                    p["ctx"] = c
+                    p["opp"] = p.get("opp") or cm.nick(myopp).title()  # sportsbook props had no opponent label
+                    ctx_n += 1
+            except Exception as e:  # noqa: BLE001
+                log(f"[ctx] {p.get('player')} {p.get('stat')}: {e}")
         vals = [g["s"][p["statKey"]] for g in pr["_vs"] if isinstance(g["s"].get(p["statKey"]), (int, float))]
         if vals:
             p["vs"] = [sum(1 for v in vals if v > p["line"]), len(vals), round(sum(vals) / len(vals), 1)]
@@ -1385,6 +1540,7 @@ def espn_enrich(all_props):
     for pr in profiles.values():
         pr.pop("_games", None)
         pr.pop("_vs", None)
+    log(f"[ctx] context model on {ctx_n}/{len(all_props)} props")
     return profiles
 
 
@@ -1452,6 +1608,10 @@ def finish(t0, all_props, payouts_by_sport, book_lines, games):
     pay = next(iter(payouts_by_sport.values()), {})
     best_be = min((v["breakeven"] for v in pay.values()), default=0.55)
     try:
+        add_weather(all_props)  # before the model: wind / rain / cold feed the NFL context factors
+    except Exception as e:
+        log(f"[weather] failed: {e}")
+    try:
         profiles = espn_enrich(all_props)
     except Exception as e:
         profiles = {}
@@ -1466,9 +1626,13 @@ def finish(t0, all_props, payouts_by_sport, book_lines, games):
             log(f"[model] {p.get('player')} {p.get('stat')}: {e}")
 
     try:
-        add_weather(all_props)
+        kt = kalshi_tickers()
+        for p in all_props:
+            ths = kt.get((norm_name(p.get("player", "")), p.get("statKey")))
+            if ths and p.get("safe"):  # only legs the combo builder can use
+                p["kt"] = sorted([int(th), tk] for th, tk in ths.items())  # every X+ market Kalshi lists for this stat
     except Exception as e:
-        log(f"[weather] failed: {e}")
+        log(f"[kalshi] ticker lookup failed: {e}")
 
     # match game lines to Pick6 games (by team nickname)
     def find_game(p):
