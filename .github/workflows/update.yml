@@ -30,11 +30,15 @@ jobs:
         run: |
           mkdir -p data
           curl -fsSL "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/props.json" -o data/props.json || true
+      - name: Pick Odds API budget for this run
+        run: |
+          # hourly runs grade finished games (free ESPN data); odds credits are only spent on even UTC hours = same spend as the old 2-hour schedule
+          if [ $(( 10#$(date -u +%H) % 2 )) -eq 0 ]; then echo "MAXEV=5" >> "$GITHUB_ENV"; else echo "MAXEV=0" >> "$GITHUB_ENV"; fi
       - name: Scrape Pick6 + sportsbooks and run model
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           PICK6_ENABLED: "0"        # set to "1" when you're back in Texas to use Pick6 lines again
-          ODDS_API_MAX_EVENTS: ${{ github.event_name == 'push' && '0' || '5' }}   # games per sport per run (Odds API credits); 0 on code pushes so a deploy does not spend credits
+          ODDS_API_MAX_EVENTS: ${{ github.event_name == 'push' && '0' || (github.event_name == 'schedule' && env.MAXEV) || '5' }}   # games per sport per run (Odds API credits); 0 on code pushes so a deploy does not spend credits
         run: python scraper.py
       - name: Build site
         run: |
