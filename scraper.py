@@ -935,6 +935,10 @@ def analyse(p, book_lines, best_be):
     if p_over is None:
         p["pMore"] = p["pLess"] = p["pick"] = None
         return
+    if not longshot and basis != "none":
+        # calibration (Nov 16 - Dec 6, 238 graded picks): picks priced ~57% hit 57%, but 60%+ picks hit only ~56% and the
+        # model expected 57.6% overall vs 54.6% actual -> pull the probability toward 50% so weak edges stop passing as plays
+        p_over = 0.5 + CAL_SHRINK * (p_over - 0.5)
     p_over = min(max(p_over, 0.005), 0.995)
     p["pMore"] = round(p_over, 3)
     # expected stat ("what he's projected to get") implied by the blended probability at the Pick6 line
@@ -995,6 +999,8 @@ ESPN = "https://site.api.espn.com/apis/site/v2/sports"
 ESPN_PATH = {"NFL": "football/nfl", "CFB": "football/college-football", "NBA": "basketball/nba"}
 GRADE_AFTER_H = {"NFL": 4.5, "CFB": 4.5, "NBA": 3.5}
 GIVE_UP_H = 72
+CAL_SHRINK = 0.75  # revisit as the graded sample grows (track.cal in props.json)
+WIN_UNIT = 0.909  # win payout (units) for a pick with no Pick6 multiplier, i.e. a standard -110 sportsbook price
 GRADEABLE = {
     "NFL": {"pass_yds", "pass_tds", "pass_att", "pass_cmp", "ints", "rush_yds", "rush_att", "rec_yds", "receptions",
             "rush_rec_yds", "pass_rush_yds", "anytime_td", "long_rec", "long_rush", "fg_made", "kick_pts", "tackles", "sacks"},
@@ -1098,6 +1104,11 @@ def update_track(track, all_props, now):
     pending = track.get("pending") or {}
     cal = track.get("cal") or {}
     rec = track.get("record") or {}
+    if not track.get("uFix"):  # one-time: earlier runs paid wins 0 units when Pick6 was off, so u was just -losses
+        for r_ in rec.values():
+            if abs((r_.get("u") or 0) + r_.get("vl", 0)) < 0.01 and r_.get("vw"):
+                r_["u"] = round(WIN_UNIT * r_["vw"] - r_["vl"], 3)
+        track["uFix"] = True
     recent = track.get("recent") or []
     byg = track.get("byGrade") or {}
     clv = track.get("clv") or {"n": 0, "sum": 0.0}
@@ -1145,7 +1156,8 @@ def update_track(track, all_props, now):
         r[res] += 1
         if res != "push":
             r["v" + res] += 1
-            r["u"] = round(r.get("u", 0.0) + ((e.get("m") or 1) - 1 if res == "w" else -1), 3)  # units at the pick's multiplier
+            m_ = e.get("m") or 1
+            r["u"] = round(r.get("u", 0.0) + ((m_ - 1 if m_ > 1 else WIN_UNIT) if res == "w" else -1), 3)  # units: Pick6 multiplier, or a -110-style win when there is none
             r["exp"] = round(r.get("exp", 0.0) + (e.get("pp") or 0), 3)  # expected wins, to compare with actual wins
             bk = f"{int((e.get('pp') or 0) * 20) / 20:.2f}"  # 5% probability buckets for calibration
             c = cal.setdefault(bk, [0, 0])
